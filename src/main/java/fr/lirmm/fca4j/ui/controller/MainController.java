@@ -802,24 +802,45 @@ public class MainController implements Initializable {
 	}
 
 	private void openContextInEditor(IBinaryContext ctx) {
-		if (contextEditorController != null) {
-			mainTabPane.getSelectionModel().select(contextEditorTab);
-			contextEditorController.loadContextFromFamily(ctx, modifiedCtx -> {
-				Platform.runLater(() -> {
-					RCAFamily currentFamily = familyEditorController.getFamily();
-					// Remplacer le contexte dans la famille par la version éditée
-					RCAFamily.FormalContext fc = currentFamily.getFormalContext(modifiedCtx.getName());
-					if (fc != null)
-						fc.setContext(modifiedCtx);
-					rcfIntegrityService.synchronize(currentFamily, modifiedCtx.getName());
-					familyEditorController.reloadFamily(currentFamily);
-					familyEditorController.markModified();
-					mainTabPane.getSelectionModel().select(familyEditorTab);
-				});
-			});
-		}
-	}
+		if (contextEditorController == null || familyEditorController == null)
+			return;
+		// Retrouver par identité le conteneur (FormalContext ou RelationalContext)
+		// qui porte ce contexte : un relationnel n'est pas trouvable par
+		// getFormalContext(nom), et un renommage dans l'éditeur casserait la recherche.
+		final RCAFamily family = familyEditorController.getFamily();
+		RCAFamily.FRContext found = null;
+		for (RCAFamily.FormalContext fc : family.getFormalContexts())
+			if (fc.getContext() == ctx) { found = fc; break; }
+		if (found == null)
+			for (RCAFamily.RelationalContext rc : family.getRelationalContexts())
+				if (rc.getContext() == ctx) { found = rc; break; }
+		if (found == null)
+			return;
+		final RCAFamily.FRContext holder = found;
 
+		mainTabPane.getSelectionModel().select(contextEditorTab);
+		contextEditorController.loadContextFromFamily(ctx, modifiedCtx -> Platform.runLater(() -> {
+			// La famille a pu être remplacée (Nouveau/Ouvrir) pendant l'édition
+			if (familyEditorController.getFamily() != family)
+				return;
+			// Le nom est la clé du graphe de la famille : on conserve le nom d'origine
+			// (le renommage se fait depuis l'éditeur de famille)
+			modifiedCtx.setName(holder.getContext().getName());
+			if (holder instanceof RCAFamily.FormalContext fc) {
+				fc.setContext(modifiedCtx);
+				rcfIntegrityService.synchronize(family, fc.getName());
+			} else if (holder instanceof RCAFamily.RelationalContext rc) {
+				rc.setContext(modifiedCtx);
+				// Réaligne lignes/colonnes sur les objets source/cible (croix conservées par nom)
+				RCAFamily.FormalContext src = family.getSourceOf(rc);
+				if (src != null)
+					rcfIntegrityService.synchronize(family, src.getName());
+			}
+			familyEditorController.reloadFamily(family);
+			familyEditorController.markModified();
+			mainTabPane.getSelectionModel().select(familyEditorTab);
+		}));
+	}
 	public void openInEditor(Path filePath) {
 		openInEditor(filePath, "COMMA");
 	}
